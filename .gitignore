@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+out/
+*.vsix
+**/*.vsix
+*.tsbuildinfo
+
+# IDE and OS
+.DS_Store
+*.log
+Thumbs.db
+
+# Local Python venv (e.g. scripts/generate-github-header-icon-gemini.py)
+.venv-gemini/
+.venv-icon/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Test and coverage
+coverage/
+**/coverage/
+*.lcov
+.vscode-test/
+test/e2e/out/
+
+# Local VS Code/Cursor
+.vscode/*
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+!.vscode/settings.json
+
+# Package manager debug logs
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
