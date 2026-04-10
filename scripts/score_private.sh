@@ -1,25 +1,28 @@
 #!/bin/bash
 set -e
-echo "=== Guardian of Truth v3: Score Private ==="
 
-PRIVATE="data/bench/knowledge_bench_private.csv"
-SCORES="data/bench/knowledge_bench_private_scores.csv"
-ARTIFACTS="model/guardian_v3_artifacts.pkl"
-MODEL="model/GigaChat3-10B-A1.8B-bf16"
+PRIVATE_CSV="${1:-data/bench/knowledge_bench_private_no_labels.csv}"
+OUTPUT_CSV="${2:-data/bench/knowledge_bench_private_scores.csv}"
 
-if [ ! -f "$PRIVATE" ]; then
-    echo "ERROR: $PRIVATE not found"
-    exit 1
-fi
-if [ ! -f "$ARTIFACTS" ]; then
-    echo "ERROR: $ARTIFACTS not found. Run scripts/train.sh first."
+echo "=== Скоринг приватного бенчмарка ==="
+echo "Входной файл: $PRIVATE_CSV"
+echo "Выходной файл: $OUTPUT_CSV"
+
+if [ ! -f "$PRIVATE_CSV" ]; then
+    echo "Ошибка: файл $PRIVATE_CSV не найден."
     exit 1
 fi
 
-python src/guardian/score_private.py \
-    --private_path "$PRIVATE" \
-    --output_path "$SCORES" \
-    --artifacts_path "$ARTIFACTS" \
-    --model_dir "$MODEL"
+if command -v poetry &> /dev/null && [ -f "poetry.lock" ]; then
+    poetry run python -c "
+from src.guardian.inference import score_private_benchmark
+score_private_benchmark('$PRIVATE_CSV', '$OUTPUT_CSV')
+"
+else
+    python -c "
+from src.guardian.inference import score_private_benchmark
+score_private_benchmark('$PRIVATE_CSV', '$OUTPUT_CSV')
+"
+fi
 
-echo "Scores: $SCORES"
+echo "=== Скоринг завершён. Результат: $OUTPUT_CSV ==="

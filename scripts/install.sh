@@ -1,38 +1,51 @@
 #!/bin/bash
 set -e
-echo "=== Guardian of Truth v3: Install ==="
 
-echo "[1/3] Python dependencies..."
-pip install -q -r requirements.txt
-
-echo "[2/3] Downloading GigaChat3-10B (if needed)..."
-MODEL_DIR="model/GigaChat3-10B-A1.8B-bf16"
-if [ ! -d "$MODEL_DIR" ]; then
-    python -c "
-from huggingface_hub import snapshot_download
-snapshot_download('ai-sage/GigaChat3-10B-A1.8B-bf16', local_dir='$MODEL_DIR')
-"
+echo "=== Установка зависимостей ==="
+if command -v poetry &> /dev/null && [ -f "poetry.lock" ]; then
+    echo "Установка через Poetry..."
+    poetry install
 else
-    echo "  Model exists, skipping."
+    echo "Установка через pip..."
+    pip install -r requirements.txt
 fi
 
-echo "[3/3] Downloading QA datasets..."
+echo "=== Загрузка модели GigaChat с Hugging Face ==="
+python -c "
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from src.guardian.config import CONFIG
+print(f'Загрузка модели {CONFIG[\"hf_model_id\"]}...')
+tokenizer = AutoTokenizer.from_pretrained(CONFIG['hf_model_id'], trust_remote_code=True)
+model = AutoModelForCausalLM.from_pretrained(CONFIG['hf_model_id'], device_map='cpu', torch_dtype='auto', trust_remote_code=True)
+print('Модель успешно загружена и закеширована.')
+"
+
+echo "=== Предварительная загрузка датасетов ==="
 python -c "
 from datasets import load_dataset
-import pandas as pd
-
-# SberQuAD
-ds = load_dataset('kuznetsoffandrey/sberquad', split='train')
-ds.to_pandas().to_csv('data/train/sberquad_raw.csv', index=False)
-print(f'  SberQuAD: {len(ds)} rows')
-
-# WikiOmnia filtered (10K sample)
-ds2 = load_dataset('RussianNLP/wikiomnia', 'ruT5_large_filtered', split='train', streaming=True)
-rows = []
-for i, row in enumerate(ds2):
-    if i >= 10000: break
-    rows.append({'question': row['question'], 'answer': row['answer']})
-pd.DataFrame(rows).to_csv('data/train/wikiomnia_raw.csv', index=False)
-print(f'  WikiOmnia: {len(rows)} rows')
+print('Загрузка SberQuAD...')
+load_dataset('kuznetsoffandrey/sberquad', split='train')
+print('SberQuAD загружен.')
 "
-echo "=== Done ==="
+
+echo "Загрузка WikiOmnia..."
+python -c "
+import requests, json, os
+url = 'https://huggingface.co/datasets/RussianNLP/wikiomnia/resolve/main/dummy/wikiomnia_ruT5_filtered/wikiomnia_ruT5_filtered_train.json'
+cache_dir = os.path.expanduser('~/.cache/guardian')
+os.makedirs(cache_dir, exist_ok=True)
+cache_file = os.path.join(cache_dir, 'wikiomnia_sample.json')
+if not os.path.exists(cache_file):
+    print(f'Скачивание WikiOmnia в {cache_file}...')
+    r = requests.get(url)
+    with open(cache_file, 'wb') as f:
+        f.write(r.content)
+    print('Скачано.')
+else:
+    print('WikiOmnia уже в кеше.')
+"
+
+echo "=== Создание необходимых директорий ==="
+mkdir -p data/bench data/train model
+
+echo "=== Установка завершена. Проект готов к работе. ==="

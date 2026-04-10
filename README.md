@@ -1,4 +1,4 @@
-# Guardian of Truth v3 — Детекция фактологических галлюцинаций LLM
+# Guardian of Truth v5 — Детекция фактологических галлюцинаций LLM
 
 ## Быстрый старт
 
@@ -6,7 +6,7 @@
 # 1. Установка (зависимости + модель + QA-датасеты)
 bash scripts/install.sh
 
-# 2. Обучение (генерация своего датасета + классификатор)
+# 2. Обучение (генерация датасета + классификатор)
 bash scripts/train.sh
 
 # 3. Скоринг приватного теста
@@ -24,56 +24,70 @@ root/
 ├── requirements.txt
 │
 ├── configs/
-│   └── default.py                     # Гиперпараметры
+│   └── default.py                         # Гиперпараметры (пути, слои, параметры LGBM)
 │
 ├── data/
 │   ├── bench/
-│   │   ├── knowledge_bench_public.csv         # Preview (ТОЛЬКО для оценки)
-│   │   ├── knowledge_bench_private.csv        # Приватный тест (от организаторов)
-│   │   └── knowledge_bench_private_scores.csv # Скоры
+│   │   ├── knowledge_bench_public.csv          # Публичный бенчмарк (для оценки)
+│   │   ├── knowledge_bench_private_no_labels.csv # Входной приватный тест (от организаторов)
+│   │   └── knowledge_bench_private_scores.csv  # Выходные скоры
 │   └── train/
-│       ├── sberquad_raw.csv           # Источник: SberQuAD (install.sh)
-│       ├── wikiomnia_raw.csv          # Источник: WikiOmnia (install.sh)
-│       ├── train_dataset.csv          # Наш датасет (текст + метки)
-│       └── train_features.npz        # Фичи для классификатора
+│       ├── train_dataset.csv                   # Сгенерированный датасет (текст + метки)
+│       ├── train_dataset_checkpoint.csv        # Чекпоинт генерации
+│       └── train_features.npz                  # Извлечённые фичи
 │
 ├── model/
-│   ├── GigaChat3-10B-A1.8B-bf16/     # Веса (install.sh)
-│   └── guardian_v3_artifacts.pkl      # Обученный классификатор
+│   └── guardian_artifacts_improved.pkl        # Обученный классификатор + PCA + scaler
 │
-├── src/
-│   └── guardian/
-│       ├── features.py                # FeatureAccumulatorV2 + preprocess
-│       ├── classifier.py             # HallucinationClassifierV2
-│       ├── generate_train_data.py    # Генерация тренировочного датасета
-│       ├── train_classifier.py       # Обучение классификатора
-│       └── score_private.py          # Скоринг приватного теста
+├── notebooks/
+│   ├── guardian_of_truth_v3_project_improved.ipynb  # Обучение улучшенной модели (GridSearch + калибровка)
+│   └── guardian_of_truth_v5_project.ipynb          # Финальный инференс на тестовых данных
 │
 ├── scripts/
-│   ├── install.sh                     # Установка
-│   ├── train.sh                       # Обучение
-│   └── score_private.sh              # Скоринг
+│   ├── install.sh                            # Установка окружения, загрузка модели и датасетов
+│   ├── train.sh                              # Генерация фич и обучение классификатора
+│   └── score_private.sh                      # Скоринг приватного теста
 │
-└── notebooks/
-    └── guardian_of_truth_v3.ipynb     # Ноутбук (Colab/Kaggle)
+└── src/
+    └── guardian/
+        ├── __init__.py                       # Экспорт публичного API
+        ├── config.py                         # Конфигурация (из default.py)
+        ├── utils.py                          # check_hallucination, preprocess
+        ├── features.py                       # FeatureAccumulatorV3
+        ├── classifier.py                     # HallucinationClassifierV3
+        ├── model_loader.py                   # Загрузка GigaChat и генерация ответа
+        ├── data_loader.py                    # Загрузка WikiOmnia и SberQuAD
+        ├── train.py                          # Генерация датасета и обучение классификатора
+        └── inference.py                      # Скоринг одиночного ответа и батчей
 ```
 
 ---
 
 ## Суть решения
 
-Прогоняем пару (prompt, model_answer) через GigaChat **один раз**
-и снимаем внутренние сигналы:
+Прогоняем пару (prompt, model_answer) через GigaChat один раз
+и извлекаем внутренние сигналы:
 
-1. **Uncertainty (30 фичей)** — log-probs, entropy, позиционные тренды, числовые токены
-2. **Internal (170 фичей)** — logit lens, layer disagreement, KL-divergence на 14 слоях
-3. **Probe vectors (3 × 128 PCA)** — отпечатки скрытых состояний
+1. Uncertainty (30 фичей) — log-probs, энтропия, позиционные тренды, числовые токены
+2. Internal (170 фичей) — logit lens, несогласие слоёв, KL‑дивергенция на 14 слоях
+3. Probe vectors (3 × 128 PCA) — отпечатки скрытых состояний
 
-Итого ~580 фичей → **LightGBM** → вероятность галлюцинации (0..1).
+Всего ~580 признаков → LightGBM (с калибровкой Isotonic Regression и подбором гиперпараметров) → вероятность галлюцинации.
 
-Forward pass GigaChat не учитывается во времени. Overhead ~20ms (лимит 500ms).
+Forward‑проход GigaChat не входит в лимит времени. Накладные расходы ~20 мс (лимит 500 мс).
 
 ---
+
+## Результаты на публичном бенчмарке
+
+| Метрика                          | Значение |
+|----------------------------------|----------|
+| PR‑AUC                           | 0.6461 с |
+| Среднее время обработки          |  0.149 с |
+| Максимальное время обработки     |  0.196 с |
+
+> Публичный бенчмарк: `data/bench/knowledge_bench_public.csv` (1044 примера).  
+> Измерения проведены на GPU A100 (Google Colab). Forward‑проход модели GigaChat не учитывается в лимите времени, накладные расходы классификатора укладываются в требуемые 500 мс.
 
 ## Тренировочный датасет
 
@@ -83,9 +97,9 @@ Forward pass GigaChat не учитывается во времени. Overhead 
 
 | Датасет | HuggingFace ID | Берём | Описание |
 |---|---|---|---|
-| **WikiOmnia** | `RussianNLP/wikiomnia` (ruT5_large_filtered) | 3500 | QA по русской Wikipedia, 3.4M пар |
-| **SberQuAD** | `kuznetsoffandrey/sberquad` | 1500 | Русский аналог SQuAD, 45K пар |
-| **Итого** | | **5000** | |
+| **WikiOmnia** | `RussianNLP/wikiomnia` (ruT5_large_filtered) | ~3500 | QA по русской Wikipedia, 3.4M пар |
+| **SberQuAD** | `kuznetsoffandrey/sberquad` | ~1500 | Русский аналог SQuAD, 45K пар |
+| **Итого** | | **~5000** | |
 
 ### Pipeline генерации
 
@@ -117,82 +131,77 @@ WikiOmnia + SberQuAD (вопросы + gold answers)
 - `is_hallucination` — True/False
 - `source` — откуда взят вопрос (wikiomnia / sberquad)
 
-Это позволяет организаторам проверить end-to-end — что фичи получены из реальных текстов.
-
 ---
 
 ## Как запускать
 
-### Google Colab (A100 GPU)
+### 1. Через скрипты (рекомендуется для сервера/CI)
 
-```python
-# Ячейка 1: установка
-!pip install -q lightgbm transformers accelerate bitsandbytes datasets
-
-# Ячейка 2: загрузка QA-датасетов
-from datasets import load_dataset
-import pandas as pd
-
-ds = load_dataset('RussianNLP/wikiomnia', 'ruT5_large_filtered',
-                  split='train', streaming=True)
-rows = []
-for i, row in enumerate(ds):
-    if i >= 10000: break
-    rows.append({'question': row['question'], 'answer': row['answer']})
-pd.DataFrame(rows).to_csv('data/train/wikiomnia_raw.csv', index=False)
-
-ds2 = load_dataset('kuznetsoffandrey/sberquad', split='train')
-ds2.to_pandas().to_csv('data/train/sberquad_raw.csv', index=False)
-
-# Ячейка 3: генерация датасета + фичи (~1 час на A100)
-!python src/guardian/generate_train_data.py \
-    --model_dir ai-sage/GigaChat3-10B-A1.8B-bf16 \
-    --output_dir data/train \
-    --num_sberquad 1500 --num_wikiomnia 3500
-
-# Ячейка 4: обучение классификатора (~1 мин, CPU)
-!python src/guardian/train_classifier.py \
-    --features_path data/train/train_features.npz \
-    --output_path model/guardian_v3_artifacts.pkl
-
-# Ячейка 5: скоринг приватного теста (~5 мин)
-!python src/guardian/score_private.py \
-    --private_path data/bench/knowledge_bench_private.csv \
-    --output_path data/bench/knowledge_bench_private_scores.csv \
-    --artifacts_path model/guardian_v3_artifacts.pkl \
-    --model_dir ai-sage/GigaChat3-10B-A1.8B-bf16
-```
-
-### Kaggle (T4 x2)
-
-То же самое, но добавить `--torch_dtype float16` (T4 не поддерживает bf16).
-
-### Сервер
+Скрипты используют модули из src/guardian/ и работают как с pip, так и с poetry.
 
 ```bash
+# Установка всего окружения (зависимости, модель, датасеты)
 bash scripts/install.sh
+
+# Генерация обучающих данных и обучение классификатора
 bash scripts/train.sh
+
+# Скоринг приватного теста (предполагается, что CSV уже в data/bench/)
 bash scripts/score_private.sh
 ```
+Аргументы можно передать явно:
+```bash
+bash scripts/score_private.sh /path/to/private.csv /path/to/output.csv
+```
+
+### 2. Ноутбук guardian_of_truth_v5_project.ipynb (инференс)
+
+Этот ноутбук предназначен для скоринга на новых данных (приватный или публичный бенчмарк) с уже обученными артефактами.
+
+Порядок работы:
+
+1. Загрузите ноутбук в Colab.
+2. Убедитесь, что в корневой директории есть:
+    - model/guardian_artifacts_improved.pkl
+    - configs/default.py
+    - нужный CSV с колонками prompt и model_answer
+3. Выполните ячейки последовательно.
+4. Результат сохранится в data/bench/knowledge_bench_private_scores.csv
+
+### 3. Ноутбук guardian_of_truth_v3_project_improved.ipynb (улучшенное обучение)
+
+Этот ноутбук реализует улучшенную версию классификатора по сравнению с базовым:
+
+- Подбор гиперпараметров LightGBM через GridSearchCV
+- Калибровка вероятностей методом IsotonicRegression
+- Сохранение улучшенных артефактов (guardian_artifacts_improved.pkl)
+
+Контекст версий:
+
+- v3 — первый проход, генерация датасета и обучение базового LightGBM.
+- v3_improved — дообучение с GridSearch и калибровкой на уже извлечённых фичах.
+- v5 — финальный инференс, использующий улучшенные артефакты.
+
+Вы можете запустить v3_improved.ipynb после того, как train_features.npz уже сгенерирован (например, после выполнения train.sh или ноутбука v3).
 
 ---
 
 ## Оценка времени
 
-| Этап | A100 | T4 x2 |
-|---|---|---|
-| Загрузка модели | 2-3 мин | 5 мин |
-| Генерация 5000 ответов + фичи | 45-60 мин | 2-3 часа |
-| Обучение LightGBM | 1 мин | 1 мин |
-| Скоринг приватного теста | 3-5 мин | 10-15 мин |
-| **Итого** | **~1-1.5 часа** | **~3-4 часа** |
+| Этап | A100 |
+|---|---|
+| Загрузка модели | ~ 10-15 мин |
+| Генерация 5000 ответов + фичи | ~ 4 ч. |
+| Обучение LightGBM | ~ 20-30 мин |
+| Скоринг приватного теста | ~ 5-10 мин |
+| **Итого** | **~ 4.5-5 ч.** |
 
 ---
 
 ## Что сдаём
 
-1. **Датасет**: `data/train/train_dataset.csv` — текстовый, не анонимный
-2. **Код обучения**: `scripts/train.sh` + `src/guardian/`
+1. **Датасет**: `data/train/train_dataset.csv`
+2. **Код обучения**: `notebooks\guardian_of_truth_v5_project.ipynb` or `scripts/train.sh` + `src/guardian/`
 3. **Код скоринга**: `scripts/score_private.sh`
 4. **Зависимости**: `requirements.txt`
 5. **Скоры**: `data/bench/knowledge_bench_private_scores.csv`
@@ -204,21 +213,21 @@ bash scripts/score_private.sh
 | GPU | torch_dtype |
 |---|---|
 | A100 / H100 | `bfloat16` |
-| T4 / L4 | `float16` |
 
 ---
 
 ## Зависимости
 
 ```
-torch>=2.0.0
-transformers>=4.40.0
-accelerate>=0.27.0
-bitsandbytes>=0.43.0
 lightgbm>=4.0.0
 scikit-learn>=1.3.0
+datasets>=2.14.0
+transformers>=4.35.0
+accelerate>=0.24.0
+huggingface_hub>=0.17.0
+requests>=2.31.0
 numpy>=1.24.0
 pandas>=2.0.0
+torch>=2.0.0
 tqdm>=4.65.0
-datasets>=2.18.0
 ```
